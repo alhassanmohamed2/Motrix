@@ -3,13 +3,58 @@ import fetch from 'node-fetch'
 import WebSocket from 'ws'
 import logger from './Logger'
 import { ADD_TASK_TYPE } from '@shared/constants'
+import { parseAddUri } from '../utils/rpc'
+
+// Clients expect a GID back; the real one only exists once the user confirms the dialog.
+const PENDING_GID = '0000000000000000'
 
 export default class RpcProxy {
   constructor (options = {}) {
     this.port = options.port
+    this.secret = options.secret || ''
     this.realPort = Number(this.port) + 2
     this.server = null
-    this.wss = null
+  }
+
+  /**
+   * Shows the Add Task dialog for addUri requests instead of letting aria2 start them.
+   * @returns {null|{status: number, body: object}} the reply to send, or null to forward to aria2.
+   */
+  intercept (text) {
+    let parsed
+    try {
+      parsed = JSON.parse(text)
+    } catch (e) {
+      return null
+    }
+
+    const requests = [].concat(parsed)
+    const results = requests.map(request => parseAddUri(request, this.secret))
+    // Take over only when every call is an addUri. A multicall or a mixed batch comes from
+    // a client that needs aria2's real answers (e.g. GIDs it will poll), so it passes through.
+    if (results.length === 0 || results.some(result => !result)) {
+      return null
+    }
+
+    const replies = requests.map((request, index) => {
+      const { error, task } = results[index]
+      if (error) {
+        return { id: request.id, jsonrpc: '2.0', error: { code: 1, message: error } }
+      }
+
+      logger.info('[RpcProxy] Intercepted aria2.addUri, opening Add Task for', task.uri)
+      global.application.sendCommandToAll('application:new-task', {
+        type: ADD_TASK_TYPE.URI,
+        ...task
+      })
+      global.application.show()
+      return { id: request.id, jsonrpc: '2.0', result: PENDING_GID }
+    })
+
+    return {
+      status: results.some(result => result.error) ? 400 : 200,
+      body: Array.isArray(parsed) ? replies : replies[0]
+    }
   }
 
   start () {
@@ -25,70 +70,20 @@ export default class RpcProxy {
         return
       }
 
-      let body = ''
+      // Collect raw chunks: decoding each one alone corrupts a multi-byte
+      // character (e.g. an Arabic file name) that straddles two chunks.
+      const chunks = []
       req.on('error', (err) => logger.warn('[RpcProxy] req error:', err.message))
       res.on('error', (err) => logger.warn('[RpcProxy] res error:', err.message))
-      req.on('data', chunk => {
-        body += chunk.toString()
-      })
+      req.on('data', chunk => chunks.push(chunk))
       req.on('end', async () => {
+        const body = Buffer.concat(chunks).toString()
         try {
-          if (body) {
-            const parsed = JSON.parse(body)
-            const reqs = Array.isArray(parsed) ? parsed : [parsed]
-            let intercepted = false
-            for (const r of reqs) {
-              if (r.method === 'aria2.addUri') {
-                intercepted = true
-                const params = r.params || []
-                const urisIndex = Array.isArray(params[0]) ? 0 : (Array.isArray(params[1]) ? 1 : -1)
-                if (urisIndex !== -1) {
-                  const uris = params[urisIndex]
-                  const options = params[urisIndex + 1] || {}
-
-                  if (uris && uris.length > 0) {
-                    const uri = uris[0]
-
-                    const taskOptions = {}
-                    if (options.out) {
-                      taskOptions.out = options.out
-                      logger.info('[RpcProxy] Found options.out =', options.out)
-                    } else {
-                      logger.info('[RpcProxy] options.out is MISSING from params! options object:', JSON.stringify(options))
-                    }
-                    if (options.dir) taskOptions.dir = options.dir
-
-                    if (options.header) {
-                      const headers = Array.isArray(options.header) ? options.header : [options.header]
-                      headers.forEach(h => {
-                        if (h.toLowerCase().startsWith('referer:')) {
-                          taskOptions.referer = h.substring(8).trim()
-                        }
-                        if (h.toLowerCase().startsWith('user-agent:')) {
-                          taskOptions.userAgent = h.substring(11).trim()
-                        }
-                      })
-                    }
-
-                    logger.info('[RpcProxy] Intercepted aria2.addUri, triggering Motrix UI for', uri, 'with taskOptions:', JSON.stringify(taskOptions))
-                    global.application.sendCommandToAll('application:new-task', {
-                      type: ADD_TASK_TYPE.URI,
-                      uri: uri,
-                      ...taskOptions
-                    })
-                    global.application.show()
-                  }
-                }
-              }
-            }
-            if (intercepted) {
-              res.writeHead(200, { 'Content-Type': 'application/json' })
-              const response = Array.isArray(parsed)
-                ? parsed.map(r => ({ id: r.id, jsonrpc: '2.0', result: '0000000000000000' }))
-                : { id: parsed.id, jsonrpc: '2.0', result: '0000000000000000' }
-              res.end(JSON.stringify(response))
-              return
-            }
+          const reply = body ? this.intercept(body) : null
+          if (reply) {
+            res.writeHead(reply.status, { 'Content-Type': 'application/json' })
+            res.end(JSON.stringify(reply.body))
+            return
           }
 
           const proxyRes = await fetch(`http://127.0.0.1:${this.realPort}${req.url}`, {
@@ -101,8 +96,8 @@ export default class RpcProxy {
           res.end(proxyText)
         } catch (err) {
           logger.warn('[RpcProxy] error proxying:', err.message)
-          res.writeHead(500)
-          res.end('Internal Server Error')
+          res.writeHead(502, { 'Content-Type': 'application/json' })
+          res.end(JSON.stringify({ jsonrpc: '2.0', id: null, error: { code: 1, message: 'Motrix engine is not reachable' } }))
         }
       })
     })
@@ -127,34 +122,19 @@ export default class RpcProxy {
           })
 
           clientWs.on('message', (data) => {
-            try {
-              const parsed = JSON.parse(data.toString())
-              if (parsed.method === 'aria2.addUri') {
-                const params = parsed.params || []
-                const uris = Array.isArray(params[0]) ? params[0] : (Array.isArray(params[1]) ? params[1] : null)
-                if (uris && uris.length > 0) {
-                  logger.info('[RpcProxy] Intercepted WS aria2.addUri for', uris[0])
-                  global.application.sendCommandToAll('application:new-task', {
-                    type: ADD_TASK_TYPE.URI,
-                    uri: uris[0]
-                  })
-                  global.application.show()
-
-                  clientWs.send(JSON.stringify({ id: parsed.id, jsonrpc: '2.0', result: '0000000000000000' }))
-                  return
-                }
-              }
-            } catch (e) {
-              // ignore parse error
+            const reply = this.intercept(data.toString())
+            if (reply) {
+              clientWs.send(JSON.stringify(reply.body))
+              return
             }
             if (targetWs.readyState === WebSocket.OPEN) {
-              targetWs.send(data)
+              targetWs.send(data.toString())
             }
           })
 
           targetWs.on('message', (data) => {
             if (clientWs.readyState === WebSocket.OPEN) {
-              clientWs.send(data)
+              clientWs.send(data.toString())
             }
           })
 
