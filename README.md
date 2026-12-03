@@ -22,6 +22,7 @@ Motrix has a clean and easy to use interface. I hope you will like it 👻.
 
 - **Performance & Stability Enhancements**: Drastically improved application stability by fixing memory leaks and UI freezes during heavy tasks. Optimized the bitfield parsing algorithm for large torrents, preventing the renderer thread from locking up.
 - **Robust Network Recovery**: Improved WebSocket connection management with `aria2c`. Added graceful failure handling for unexpected engine crashes and network disconnections, eliminating the "white screen of death" and infinite UI loading issues.
+- **Safer, More Complete Browser Integration**: Downloads sent by a browser extension (`aria2.addUri` on the RPC port) open the Add Task dialog with their file name, folder, referer, user agent, cookies and authorization filled in. The RPC secret is now enforced for these requests too, a task sent while the dialog is already open is no longer dropped, and WebSocket clients get proper text replies. Batched calls (`system.multicall`) go straight to the engine, which lets the extension download a video and its audio track together and merge them.
 - **Browser Extension Integration**: Implemented smart video title resolution for intercepted media downloads (e.g., YouTube), ensuring videos are downloaded with their actual titles instead of generic names like `videoplayback`.
 
 ## 💽 Installation
