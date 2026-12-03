@@ -59,8 +59,9 @@ function init (config) {
   Vue.http = Vue.prototype.$http = axios
   Vue.config.productionTip = false
 
+  // Keep one component's error from blanking the window, without a blocking alert() per error.
   Vue.config.errorHandler = (err, vm, info) => {
-    alert(`Error: ${err.toString()}\nInfo: ${info}\nStack: ${err.stack}`)
+    console.error(`[Motrix] ${info}:`, err)
   }
 
   const { locale } = config

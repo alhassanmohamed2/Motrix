@@ -72,8 +72,9 @@ export default class Application extends EventEmitter {
       this.handleIpcInvokes()
       this.emit('application:initialized')
     } catch (err) {
-      const fs = require('node:fs')
-      fs.writeFileSync('/home/alhassan/Motrix/MOTRIX_CRASH.log', err.stack)
+      // A half-initialized app must not keep running silently: record why, then fail loudly.
+      logger.error('[Motrix] init failed:', err)
+      throw err
     }
   }
 

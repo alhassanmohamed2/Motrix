@@ -190,12 +190,15 @@ export default class WindowManager extends EventEmitter {
   }
 
   handleWindowState (page, window) {
+    // The debounced call can fire after the window is gone ("Object has been destroyed").
     window.on('resize', debounce(() => {
+      if (window.isDestroyed()) return
       const bounds = window.getBounds()
       this.emit('window-resized', { page, bounds })
     }, 500))
 
     window.on('move', debounce(() => {
+      if (window.isDestroyed()) return
       const bounds = window.getBounds()
       this.emit('window-moved', { page, bounds })
     }, 500))

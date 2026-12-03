@@ -268,6 +268,13 @@
         } else {
           document.removeEventListener('keydown', this.handleHotkey)
         }
+      },
+      // A task sent while the dialog is already open (e.g. by the browser extension)
+      // never fires @open, so the form has to pick it up here.
+      '$store.state.app.addTaskOptions' () {
+        if (this.visible) {
+          this.form = initTaskForm(this.$store.state)
+        }
       }
     },
     methods: {

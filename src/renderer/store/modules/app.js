@@ -146,6 +146,9 @@ const actions = {
         }
         commit('UPDATE_GLOBAL_STAT', stat)
       })
+      .catch((err) => {
+        console.warn('fetchGlobalStat failed:', err.message)
+      })
   },
   increaseInterval ({ commit }, millisecond = 100) {
     commit('INCREASE_INTERVAL', millisecond)
@@ -157,6 +160,8 @@ const actions = {
   hideAddTaskDialog ({ commit }) {
     commit('UPDATE_ADD_TASK_VISIBLE', false)
     commit('UPDATE_ADD_TASK_URL', '')
+    // Options (file name, cookies...) belong to the task just handled, not to the next one.
+    commit('UPDATE_ADD_TASK_OPTIONS', {})
     commit('UPDATE_ADD_TASK_TORRENTS', [])
   },
   changeAddTaskType ({ commit }, taskType) {

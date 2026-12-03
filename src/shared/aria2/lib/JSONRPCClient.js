@@ -48,20 +48,14 @@ export class JSONRPCClient extends EventEmitter {
   }
 
   async http (message) {
-    let response
-    try {
-      response = await fetch(this.url('http'), {
-        method: 'POST',
-        body: JSON.stringify(message),
-        headers: {
-          Accept: 'application/json',
-          'Content-Type': 'application/json'
-        }
-      })
-    } catch (err) {
-      this.emit('error', err)
-      return
-    }
+    const response = await fetch(this.url('http'), {
+      method: 'POST',
+      body: JSON.stringify(message),
+      headers: {
+        Accept: 'application/json',
+        'Content-Type': 'application/json'
+      }
+    })
 
     response
       .json()
